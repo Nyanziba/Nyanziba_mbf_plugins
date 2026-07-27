@@ -29,4 +29,12 @@
       moment; the CasADi-backed evaluator arrives in a follow-up.
     </description>
   </class>
+  <class type="texnitis::mbf_controllers::CasadiMppiController"
+         base_class_type="mbf_simple_core::SimpleController">
+    <description>
+      CasADi-backed sample MPPI ported from 2026-R2-Packages. Uses measured
+      body velocity, the occupancy map, and the original R2 trajectory and
+      obstacle costs while retaining the MBF SimpleController interface.
+    </description>
+  </class>
 </library>

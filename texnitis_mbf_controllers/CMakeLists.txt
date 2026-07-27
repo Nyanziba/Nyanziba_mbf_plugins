@@ -40,7 +40,10 @@ set(controller_sources
     src/diff_drive_pure_pursuit_controller.cpp
 )
 if(BUILD_MPPI_CONTROLLER)
-    list(APPEND controller_sources src/mecanum_mppi_controller.cpp)
+    list(APPEND controller_sources
+        src/mecanum_mppi_controller.cpp
+        src/casadi_mppi_controller.cpp
+    )
     set(_plugins_xml plugins.xml)
 else()
     set(_plugins_xml plugins_no_mppi.xml)
