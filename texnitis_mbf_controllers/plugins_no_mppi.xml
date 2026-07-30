@@ -1,0 +1,14 @@
+<library path="texnitis_mbf_controllers">
+  <class type="texnitis::mbf_controllers::LookaheadController"
+         base_class_type="mbf_simple_core::SimpleController">
+    <description>
+      Lookahead pursuit controller backed by texnitis_nav_core.
+    </description>
+  </class>
+  <class type="texnitis::mbf_controllers::DiffDrivePurePursuitController"
+         base_class_type="mbf_simple_core::SimpleController">
+    <description>
+      Differential-drive pure-pursuit controller backed by texnitis_nav_core.
+    </description>
+  </class>
+</library>
