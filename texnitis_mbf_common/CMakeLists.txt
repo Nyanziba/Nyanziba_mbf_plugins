@@ -67,6 +67,14 @@ install(
 if(BUILD_TESTING)
     find_package(ament_lint_auto REQUIRED)
     ament_lint_auto_find_test_dependencies()
+
+    # error_codes.hpp の数値が上流 mbf_msgs とずれたらビルドを落とす。
+    # 中身は static_assert なので、リンクや実行を待たずに検出される。
+    find_package(ament_cmake_gtest REQUIRED)
+    find_package(mbf_msgs REQUIRED)
+    ament_add_gtest(test_error_codes test/test_error_codes.cpp)
+    target_link_libraries(test_error_codes texnitis_mbf_common)
+    ament_target_dependencies(test_error_codes mbf_msgs)
 endif()
 
 ament_export_targets(texnitis_mbf_commonTargets HAS_LIBRARY_TARGET)

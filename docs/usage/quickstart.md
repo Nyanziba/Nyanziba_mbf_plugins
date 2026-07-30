@@ -108,10 +108,10 @@ ros2 run texnitis_mbf_tools waypoint_sender.py --ros-args \
 
 | 症状 | 原因と対処 |
 |---|---|
-| `outcome=50 (NO_PATH_FOUND)` | start / goal 周辺に inflation 後の空きセルが無い。`<planner>.inflation_radius` を下げる |
-| `outcome=58 (TF_ERROR)` | `map → base_link` の TF が来ていない。`ros2 run tf2_ros tf2_echo map base_link` |
-| `outcome=104 (INVALID_PATH)` | controller の `setPlan` 失敗 / 経路長 0 |
-| `outcome=59 (NOT_INITIALIZED)` | プランナーが `/map` を受信していない。`ros2 topic echo /map` で確認 |
+| `outcome=56 (NO_PATH_FOUND)` | start / goal 周辺に inflation 後の空きセルが無い。`<planner>.inflation_radius` を下げる |
+| `outcome=59 (TF_ERROR)` | `map → base_link` の TF が来ていない。`ros2 run tf2_ros tf2_echo map base_link` |
+| `outcome=111 (INVALID_PATH)` | controller の `setPlan` 失敗 / 経路長 0 |
+| `outcome=60 (NOT_INITIALIZED)` | プランナーが `/map` を受信していない。`ros2 topic echo /map` で確認 |
 | 動かない / cmd_vel 0 ばかり | `goal_stateful: true` のとき、過去の到達フラグが残っている。`reset` してから再ゴール |
 
 詳細は [../reference/error_codes.md](../reference/error_codes.md)。
