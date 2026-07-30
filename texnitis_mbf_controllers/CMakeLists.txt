@@ -27,6 +27,31 @@ find_package(mbf_utility REQUIRED)
 find_package(texnitis_mbf_common REQUIRED)
 find_package(texnitis_nav_core REQUIRED CONFIG)
 
+# MPPI アダプタは texnitis_nav_core の mppi モジュールにリンクするので、nav_core を
+# NAV_CORE_WITH_MPPI=ON でビルドしていないと解決できない。option() 宣言が無いと
+# BUILD_MPPI_CONTROLLER は未定義=偽として扱われ、MPPI が黙ってビルドされない。
+#
+# 既定値は「インストール済みの nav_core が実際に MPPI 入りかどうか」に追従させる。
+# こうしておけば素の colcon build は必ず通り、nav_core 側の設定と食い違わない。
+# TEXNITIS_NAV_CORE_WITH_MPPI は texnitis_nav_coreConfig.cmake が定義する。
+if(NOT DEFINED TEXNITIS_NAV_CORE_WITH_MPPI)
+    # この変数を持たない古い nav_core Config のときは安全側（OFF）に倒す。
+    set(TEXNITIS_NAV_CORE_WITH_MPPI OFF)
+endif()
+option(BUILD_MPPI_CONTROLLER
+    "Build the CasADi MPPI controller adapter (requires nav_core built with NAV_CORE_WITH_MPPI=ON)"
+    ${TEXNITIS_NAV_CORE_WITH_MPPI})
+
+# 明示的に ON を渡されたのに nav_core が MPPI 無しなら、リンク時や実行時ではなく
+# ここで止める。実機構成 (texnitis_mbf.yaml の controllers: ["r2_mppi"]) は MPPI を
+# 要求するので、この不一致を黙って通すとプラグインのロード失敗になる。
+if(BUILD_MPPI_CONTROLLER AND NOT TEXNITIS_NAV_CORE_WITH_MPPI)
+    message(FATAL_ERROR
+        "BUILD_MPPI_CONTROLLER=ON but the installed texnitis_nav_core was built "
+        "without MPPI. Rebuild nav_core with -DNAV_CORE_WITH_MPPI=ON (needs CasADi), "
+        "or pass -DBUILD_MPPI_CONTROLLER=OFF to skip the MPPI adapter.")
+endif()
+
 set(controller_sources
     src/lookahead_controller.cpp
     src/diff_drive_pure_pursuit_controller.cpp
