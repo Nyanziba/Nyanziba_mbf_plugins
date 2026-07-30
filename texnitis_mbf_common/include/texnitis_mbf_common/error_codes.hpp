@@ -20,37 +20,47 @@ namespace texnitis::mbf_common::error_codes {
 // Numeric outcome constants (mirrors mbf_msgs/{GetPathResult,ExePathResult}).
 // We hold our own copy here to avoid pulling mbf_msgs into header consumers
 // who only care about the mapping.
+//
+// These MUST stay in sync with the pinned upstream action definitions
+// (third_party/move_base_flex.repos). Do not edit by hand without re-reading
+// mbf_msgs/action/{GetPath,ExePath}.action: a client that decodes our outcome
+// with the mbf_msgs constants will otherwise report a different error name.
+// test/test_error_codes.cpp static_asserts every constant below against
+// mbf_msgs, so a drift breaks the build instead of lying at runtime.
 // -----------------------------------------------------------------------------
 
-/// @name Planner outcomes
+/// @name Planner outcomes (mbf_msgs/GetPath: 50..70)
 /// @{
 inline constexpr uint32_t kSuccess          = 0u;
+inline constexpr uint32_t kFailure          = 50u;  ///< unspecified; non-mbf_core plugins only
 inline constexpr uint32_t kCancelled        = 51u;
 inline constexpr uint32_t kInvalidStart     = 52u;
 inline constexpr uint32_t kInvalidGoal      = 53u;
 inline constexpr uint32_t kBlockedStart     = 54u;
 inline constexpr uint32_t kBlockedGoal      = 55u;
-inline constexpr uint32_t kNoPathFound      = 50u;
-inline constexpr uint32_t kPatExceeded      = 56u;
-inline constexpr uint32_t kEmptyPath        = 57u;
-inline constexpr uint32_t kTfErrorPlanner   = 58u;
-inline constexpr uint32_t kNotInitialized   = 59u;
-inline constexpr uint32_t kInternalError    = 60u;
+inline constexpr uint32_t kNoPathFound      = 56u;
+inline constexpr uint32_t kPatExceeded      = 57u;
+inline constexpr uint32_t kEmptyPath        = 58u;
+inline constexpr uint32_t kTfErrorPlanner   = 59u;
+inline constexpr uint32_t kNotInitialized   = 60u;
+inline constexpr uint32_t kInvalidPlugin    = 61u;
+inline constexpr uint32_t kInternalError    = 62u;
 /// @}
 
-/// @name Controller outcomes
+/// @name Controller outcomes (mbf_msgs/ExePath: 100..120)
 /// @{
 inline constexpr uint32_t kCtrlSuccess          = 0u;
-inline constexpr uint32_t kCtrlNoValidCmd       = 100u;
-inline constexpr uint32_t kCtrlPatExceeded      = 101u;
-inline constexpr uint32_t kCtrlCollision        = 102u;
-inline constexpr uint32_t kCtrlTimedOut         = 103u;
-inline constexpr uint32_t kCtrlInvalidPath      = 104u;
-inline constexpr uint32_t kCtrlTfError          = 106u;
-inline constexpr uint32_t kCtrlCancelled        = 107u;
-inline constexpr uint32_t kCtrlNotInitialized   = 108u;
-inline constexpr uint32_t kCtrlOscillation      = 109u;
-inline constexpr uint32_t kCtrlInternalError    = 110u;
+inline constexpr uint32_t kCtrlFailure          = 100u;  ///< unspecified; non-mbf_core plugins only
+inline constexpr uint32_t kCtrlCancelled        = 101u;
+inline constexpr uint32_t kCtrlNoValidCmd       = 102u;
+inline constexpr uint32_t kCtrlPatExceeded      = 103u;
+inline constexpr uint32_t kCtrlCollision        = 104u;
+inline constexpr uint32_t kCtrlOscillation      = 105u;
+inline constexpr uint32_t kCtrlInvalidPath      = 111u;
+inline constexpr uint32_t kCtrlTfError          = 112u;
+inline constexpr uint32_t kCtrlNotInitialized   = 113u;
+inline constexpr uint32_t kCtrlInvalidPlugin    = 114u;
+inline constexpr uint32_t kCtrlInternalError    = 115u;
 /// @}
 
 // -----------------------------------------------------------------------------

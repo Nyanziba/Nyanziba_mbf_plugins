@@ -119,9 +119,9 @@ ros2 launch texnitis_mbf_webui webui.launch.py        # rosbridge + http.server
 
 | 症状 | 対処 |
 |---|---|
-| `outcome=59 NOT_INITIALIZED` | `/map` が transient_local で publish されていない。`map_server` が `lifecycle_manager` で `active` 状態か確認 |
-| `outcome=58 TF_ERROR` | `map → base_link` TF が無い。step 1 の static_transform_publisher を起動 |
-| `outcome=50 NO_PATH_FOUND` | start / goal が壁の中。`<planner>.inflation_radius` を 0 にして再試行 |
+| `outcome=60 NOT_INITIALIZED` | `/map` が transient_local で publish されていない。`map_server` が `lifecycle_manager` で `active` 状態か確認 |
+| `outcome=59 TF_ERROR` | `map → base_link` TF が無い。step 1 の static_transform_publisher を起動 |
+| `outcome=56 NO_PATH_FOUND` | start / goal が壁の中。`<planner>.inflation_radius` を 0 にして再試行 |
 | `Action server not available` | `texnitis_mbf.launch.py` が起動していない、または mbf node 名が違う |
 | `Goal rejected by mbf` | YAML の planner / controller 名が `texnitis_mbf.yaml` のリストに無い |
 
