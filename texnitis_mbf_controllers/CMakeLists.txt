@@ -33,7 +33,6 @@ set(controller_sources
 )
 if(BUILD_MPPI_CONTROLLER)
     list(APPEND controller_sources
-        src/mecanum_mppi_controller.cpp
         src/casadi_mppi_controller.cpp
     )
     set(_plugins_xml plugins.xml)
@@ -70,7 +69,7 @@ target_link_libraries(texnitis_mbf_controllers
         texnitis_nav_core::texnitis_nav_core
 )
 
-pluginlib_export_plugin_description_file(mbf_simple_core plugins.xml)
+pluginlib_export_plugin_description_file(mbf_simple_core ${_plugins_xml})
 
 install(DIRECTORY include/
     DESTINATION include
@@ -85,7 +84,8 @@ install(
     INCLUDES DESTINATION include
 )
 
-install(FILES plugins.xml DESTINATION share/${PROJECT_NAME})
+install(FILES ${_plugins_xml} DESTINATION share/${PROJECT_NAME}
+    RENAME plugins.xml)
 
 if(BUILD_TESTING)
     find_package(ament_lint_auto REQUIRED)
