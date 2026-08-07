@@ -28,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
@@ -55,13 +56,26 @@ class CasadiMppiController final : public mbf_simple_core::SimpleController {
     bool cancel() override;
 
    private:
+    /// `ros2 param set` / `set_parameters` サービスからの要求を検証する
+    /// (この時点ではまだノードへ値は反映されていない)。
+    rcl_interfaces::msg::SetParametersResult validateParameters(
+        const std::vector<rclcpp::Parameter> &parameters) const;
+
+    /// ノードのパラメータを読み直し、動的反映が安全なものだけをコアへ渡す。
+    void applyTuningParameters(const rclcpp::Node::SharedPtr &node);
+
     std::string name_;
     std::string base_frame_{"base_link"};
     std::shared_ptr<::TF> tf_;
     std::unique_ptr<::texnitis::nav_core::mppi::CasadiMppiController> core_;
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_subscription_;
+    /// core_ へのアクセス全般 (computeCommand / setPlan / パラメータ反映) を直列化する。
     mutable std::mutex core_mutex_;
     std::atomic<bool> cancelled_{false};
+    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr
+        parameter_callback_handle_;
+    rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr
+        post_parameter_callback_handle_;
 };
 
 }  // namespace texnitis::mbf_controllers

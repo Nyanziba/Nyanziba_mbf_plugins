@@ -28,6 +28,9 @@
 #include <texnitis_nav_core/motion_models/differential_drive_motion_model.hpp>
 #include <texnitis_nav_core/motion_models/holonomic_motion_model.hpp>
 
+#include <algorithm>
+#include <cmath>
+
 namespace texnitis::mbf_planners {
 namespace nc  = ::texnitis::nav_core;
 namespace mbc = ::texnitis::mbf_common;
@@ -52,6 +55,35 @@ void KinematicTimeAStarPlanner::initialize (const std::string name, const rclcpp
     map_topic_                   = param<std::string> (node, name + ".map_topic", "/map");
     terrain_topic_               = param<std::string> (node, name + ".terrain_topic", "/terrain_grid");
     global_frame_                = param<std::string> (node, name + ".global_frame", "map");
+    rebuildCore (node);
+    map_provider_     = mbc::MapProvider::get (node);
+    terrain_provider_ = mbc::TerrainMapProvider::get (node);
+    map_provider_->subscribe (map_topic_);
+    terrain_provider_->subscribe (terrain_topic_);
+    plan_pub_ = node->create_publisher<nav_msgs::msg::Path> (name + "/plan", rclcpp::QoS (1).reliable ().transient_local ());
+    trajectory_pub_ = node->create_publisher<texnitis_navigation_interfaces::msg::Trajectory2D> (name + "/trajectory", rclcpp::QoS (1).reliable ().transient_local ());
+
+    // on_set は「まだ反映されていない要求値」を検証するフェーズ。
+    parameter_callback_handle_ = node->add_on_set_parameters_callback (
+        [this] (const std::vector<rclcpp::Parameter> &parameters) { return validateParameters (parameters); });
+    // post_set は値がノードへ反映された後に呼ばれるので、ここで読み直して
+    // コアを作り直す。二段構えにすることで「読み直し」ロジックを一本化できる。
+    post_parameter_callback_handle_ = node->add_post_set_parameters_callback (
+        [this, weak_node = rclcpp::Node::WeakPtr (node)] (const std::vector<rclcpp::Parameter> &parameters) {
+            const std::string prefix = name_ + ".";
+            const bool touches_this_plugin = std::any_of (parameters.begin (), parameters.end (), [&prefix] (const rclcpp::Parameter &parameter) {
+                return parameter.get_name ().rfind (prefix, 0) == 0;
+            });
+            if (!touches_this_plugin) return;
+            const auto locked_node = weak_node.lock ();
+            if (!locked_node) return;
+            rebuildCore (locked_node);
+            RCLCPP_INFO (locked_node->get_logger (), "KinematicTimeAStarPlanner '%s': planner parameters reloaded.", name_.c_str ());
+        });
+}
+
+void KinematicTimeAStarPlanner::rebuildCore (const rclcpp::Node::SharedPtr &node) {
+    const std::string name       = name_;
     const std::string model_name = param<std::string> (node, name + ".motion_model", "holonomic");
 
     nc::KinematicTimeAStarParams p;
@@ -101,22 +133,91 @@ void KinematicTimeAStarPlanner::initialize (const std::string name, const rclcpp
         m.max_angular_acceleration = param<double> (node, name + ".max_angular_acceleration", m.max_angular_acceleration);
         model                      = std::make_shared<nc::HolonomicMotionModel> (m);
     }
-    core_ = std::make_unique<nc::KinematicTimeAStarPlanner> (p, model);
-    core_->setLogger (mbc::makeRosLoggerBridge (node->get_logger ().get_child (name)));
-    map_provider_     = mbc::MapProvider::get (node);
-    terrain_provider_ = mbc::TerrainMapProvider::get (node);
-    map_provider_->subscribe (map_topic_);
-    terrain_provider_->subscribe (terrain_topic_);
-    plan_pub_ = node->create_publisher<nav_msgs::msg::Path> (name + "/plan", rclcpp::QoS (1).reliable ().transient_local ());
-    trajectory_pub_ = node->create_publisher<texnitis_navigation_interfaces::msg::Trajectory2D> (name + "/trajectory", rclcpp::QoS (1).reliable ().transient_local ());
+    auto core = std::make_shared<nc::KinematicTimeAStarPlanner> (p, model);
+    core->setLogger (mbc::makeRosLoggerBridge (node->get_logger ().get_child (name)));
+
+    std::scoped_lock lock (core_mutex_);
+    core_ = std::move (core);
+}
+
+std::shared_ptr<nc::KinematicTimeAStarPlanner> KinematicTimeAStarPlanner::currentCore () const {
+    std::scoped_lock lock (core_mutex_);
+    return core_;
+}
+
+rcl_interfaces::msg::SetParametersResult KinematicTimeAStarPlanner::validateParameters (const std::vector<rclcpp::Parameter> &parameters) const {
+    rcl_interfaces::msg::SetParametersResult result;
+    result.successful = true;
+
+    const std::string prefix = name_ + ".";
+    const auto        reject = [&result] (const std::string &reason) {
+        result.successful = false;
+        result.reason     = reason;
+    };
+
+    for (const auto &parameter : parameters) {
+        const std::string &full_name = parameter.get_name ();
+        if (full_name.rfind (prefix, 0) != 0) continue;  // 他プラグインのパラメータ
+        const std::string key = full_name.substr (prefix.size ());
+
+        // 購読トピック・座標フレームは initialize() で一度だけ張った購読と
+        // パブリッシャに紐づくため、動的変更しても実際の入出力は切り替わらない。
+        if (key == "map_topic" || key == "terrain_topic" || key == "global_frame") {
+            reject ("'" + full_name + "' is bound to subscriptions/publishers created at plugin initialization and cannot be switched at runtime. Restart the move_base_flex node instead.");
+            return result;
+        }
+        // 運動モデルの切り替えは経路の可到達性の前提そのものを変えるため、
+        // 走行中の差し替えは許可しない (誤設定で追従不能な経路が出るのを防ぐ)。
+        if (key == "motion_model") {
+            reject ("'" + full_name + "' changes the kinematic feasibility assumptions of every generated plan and must not be switched at runtime.");
+            return result;
+        }
+
+        // 数値チューニング系は有限性と範囲だけ検証する。
+        if (parameter.get_type () == rclcpp::ParameterType::PARAMETER_DOUBLE) {
+            const double value = parameter.as_double ();
+            if (!std::isfinite (value)) {
+                reject ("'" + full_name + "' must be a finite value.");
+                return result;
+            }
+            static const std::vector<std::string> strictly_positive_keys{"planning_timeout", "primitive_length", "max_linear_velocity", "max_angular_velocity", "max_velocity_x", "max_velocity_y"};
+            static const std::vector<std::string> non_negative_keys{"heuristic_weight", "goal_yaw_tolerance", "inflation_radius", "max_step_height", "max_slope", "slope_cost_scale", "minimum_terrain_speed_scale", "maximum_longitudinal_grade", "track_width", "center_of_gravity_height", "rollover_safety_factor", "max_linear_acceleration", "max_angular_acceleration", "max_acceleration_x", "max_acceleration_y", "minimum_turning_radius", "uphill_speed_scale_per_grade", "downhill_speed_scale_per_grade"};
+            if (std::find (strictly_positive_keys.begin (), strictly_positive_keys.end (), key) != strictly_positive_keys.end () && value <= 0.0) {
+                reject ("'" + full_name + "' must be > 0.");
+                return result;
+            }
+            if (std::find (non_negative_keys.begin (), non_negative_keys.end (), key) != non_negative_keys.end () && value < 0.0) {
+                reject ("'" + full_name + "' must be >= 0.");
+                return result;
+            }
+        } else if (parameter.get_type () == rclcpp::ParameterType::PARAMETER_INTEGER) {
+            const int64_t value = parameter.as_int ();
+            if (key == "heading_bins" && value < 1) {
+                reject ("'" + full_name + "' must be >= 1.");
+                return result;
+            }
+            if (key == "max_iterations" && value < 0) {
+                reject ("'" + full_name + "' must be >= 0 (0 means unlimited).");
+                return result;
+            }
+            if (key == "occupied_threshold" && (value < 0 || value > 100)) {
+                reject ("'" + full_name + "' must be within [0, 100].");
+                return result;
+            }
+        }
+    }
+    return result;
 }
 
 uint32_t KinematicTimeAStarPlanner::makePlan (const geometry_msgs::msg::PoseStamped &start, const geometry_msgs::msg::PoseStamped &goal, double, std::vector<geometry_msgs::msg::PoseStamped> &plan, double &cost, std::string &message) {
     plan.clear ();
     cost = 0.0;
     message.clear ();
-    auto map_msg = map_provider_ ? map_provider_->latest (map_topic_) : nullptr;
-    if (!core_ || !map_msg) {
+    // 計画の途中でコアが差し替わっても、このコピーが所有権を保持するので
+    // 安全に完走できる (次回の makePlan から新しいパラメータが効く)。
+    const auto core    = currentCore ();
+    auto       map_msg = map_provider_ ? map_provider_->latest (map_topic_) : nullptr;
+    if (!core || !map_msg) {
         message = "planner or map not initialized";
         return ec::kNotInitialized;
     }
@@ -141,7 +242,7 @@ uint32_t KinematicTimeAStarPlanner::makePlan (const geometry_msgs::msg::PoseStam
         if (terrain_msg->gradient_x.size () == total && terrain_msg->gradient_y.size () == total) layers.slope = nc::SlopeGridView{make_view (terrain_msg->gradient_x, 2U), make_view (terrain_msg->gradient_y, 2U)};
     }
     nc::Trajectory2D trajectory;
-    const auto result = core_->planTrajectoryWithTerrain (mbc::toGridMapView (*map_msg), layers, mbc::toPose2D (start), mbc::toPose2D (goal), trajectory);
+    const auto result = core->planTrajectoryWithTerrain (mbc::toGridMapView (*map_msg), layers, mbc::toPose2D (start), mbc::toPose2D (goal), trajectory);
     if (result != nc::PlanResult::Success) {
         message = std::string ("KinematicTimeAStarPlanner: ") + nc::toString (result);
         return ec::toMbfPlannerOutcome (result);
@@ -151,7 +252,7 @@ uint32_t KinematicTimeAStarPlanner::makePlan (const geometry_msgs::msg::PoseStam
     nc::Path2D path;
     for (const auto &point : trajectory.points) path.poses.push_back (point.pose);
     plan = mbc::toPoseStampedVector (path, global_frame_, stamp);
-    cost                     = core_->lastPlanCost ();
+    cost                     = core->lastPlanCost ();
     if (plan_pub_) {
         nav_msgs::msg::Path msg;
         msg.header.frame_id = global_frame_;
@@ -187,7 +288,8 @@ uint32_t KinematicTimeAStarPlanner::makePlan (const geometry_msgs::msg::PoseStam
 }
 
 bool KinematicTimeAStarPlanner::cancel () {
-    if (core_) core_->cancel ();
+    // makePlan() 実行中でも割り込めるよう、ポインタ取得のみでロックを解放する。
+    if (const auto core = currentCore ()) core->cancel ();
     return true;
 }
 

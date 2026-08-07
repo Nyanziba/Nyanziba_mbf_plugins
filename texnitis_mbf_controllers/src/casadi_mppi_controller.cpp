@@ -23,6 +23,9 @@
 
 #include <pluginlib/class_list_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
+
 #include <texnitis_mbf_common/error_codes.hpp>
 #include <texnitis_mbf_common/pose_conversions.hpp>
 
@@ -104,10 +107,168 @@ void CasadiMppiController::initialize(const std::string name,
                 core_->setObstacleMap(mbc::toGridMapView(*message));
             }
         });
+    // on_set は「まだ反映されていない要求値」を検証するフェーズ。
+    parameter_callback_handle_ = node->add_on_set_parameters_callback(
+        [this](const std::vector<rclcpp::Parameter> &parameters) {
+            return validateParameters(parameters);
+        });
+    // post_set は値がノードへ反映された後に呼ばれる。ここで読み直すことで、
+    // initialize() と同じ読み出しロジックを再利用できる。
+    post_parameter_callback_handle_ = node->add_post_set_parameters_callback(
+        [this, weak_node = rclcpp::Node::WeakPtr(node)](
+            const std::vector<rclcpp::Parameter> &parameters) {
+            const std::string prefix = name_ + ".";
+            const bool touches_this_plugin =
+                std::any_of(parameters.begin(), parameters.end(),
+                            [&prefix](const rclcpp::Parameter &parameter) {
+                                return parameter.get_name().rfind(prefix, 0) == 0;
+                            });
+            if (!touches_this_plugin) {
+                return;
+            }
+            const auto locked_node = weak_node.lock();
+            if (!locked_node) {
+                return;
+            }
+            applyTuningParameters(locked_node);
+            RCLCPP_INFO(locked_node->get_logger(),
+                        "CasadiMppiController '%s': tuning parameters reloaded.",
+                        name_.c_str());
+        });
+
     RCLCPP_INFO(node->get_logger(),
                 "CasadiMppiController '%s' initialized from 2026-R2-Packages "
                 "(horizon=%d samples=%d map=%s)",
                 name_.c_str(), params.horizon, params.num_samples, map_topic.c_str());
+}
+
+rcl_interfaces::msg::SetParametersResult CasadiMppiController::validateParameters(
+    const std::vector<rclcpp::Parameter> &parameters) const {
+    rcl_interfaces::msg::SetParametersResult result;
+    result.successful = true;
+
+    const std::string prefix = name_ + ".";
+    const auto reject = [&result](const std::string &reason) {
+        result.successful = false;
+        result.reason = reason;
+    };
+
+    for (const auto &parameter : parameters) {
+        const std::string &full_name = parameter.get_name();
+        if (full_name.rfind(prefix, 0) != 0) {
+            continue;  // 他プラグインのパラメータ
+        }
+        const std::string key = full_name.substr(prefix.size());
+
+        // horizon: control_sequence_ の長さそのもの。変更するとウォームスタート
+        // 済みの制御列を破棄した再構築が必要になり、指令が不連続に飛ぶ。
+        if (key == "horizon") {
+            reject("'" + full_name +
+                   "' defines the length of the warm-started control sequence buffer. "
+                   "Changing it requires rebuilding the controller and would discard the "
+                   "warm start, producing a discontinuous command. Set it in YAML and "
+                   "restart the node.");
+            return result;
+        }
+        // dt / wheel_base: CasADi のシンボリック力学関数へ焼き込まれている。
+        if (key == "dt" || key == "wheel_base") {
+            reject("'" + full_name +
+                   "' is baked into the CasADi symbolic dynamics function built at plugin "
+                   "initialization and cannot be changed without rebuilding it. Set it in "
+                   "YAML and restart the node.");
+            return result;
+        }
+        // num_samples: 1周期あたりの計算量に直結する。走行中に増やすと制御周期の
+        // デッドラインを踏み外し得るため、実行中の変更は許可しない。
+        if (key == "num_samples") {
+            reject("'" + full_name +
+                   "' directly scales the per-cycle rollout cost and can break the control "
+                   "loop deadline if raised while driving. Set it in YAML and restart the "
+                   "node.");
+            return result;
+        }
+        // seed: 構築時に rng_ を初期化するのみで、後から変えても意味がない。
+        if (key == "seed") {
+            reject("'" + full_name +
+                   "' only seeds the RNG at construction time and has no effect once the "
+                   "plugin is initialized.");
+            return result;
+        }
+        // 購読トピック・座標フレームは initialize() で張った購読に紐づく。
+        if (key == "map_topic" || key == "base_frame") {
+            reject("'" + full_name +
+                   "' is bound to the subscription/frame established at plugin "
+                   "initialization and cannot be switched at runtime.");
+            return result;
+        }
+
+        if (key == "lambda" || key == "v_max" || key == "omega_max" ||
+            key == "target_velocity") {
+            const double value = parameter.as_double();
+            if (!std::isfinite(value) || value <= 0.0) {
+                reject("'" + full_name + "' must be finite and > 0.");
+                return result;
+            }
+        } else if (key == "goal_xy_tolerance" || key == "goal_yaw_tolerance") {
+            const double value = parameter.as_double();
+            if (!std::isfinite(value) || value <= 0.0) {
+                reject("'" + full_name + "' must be finite and > 0.");
+                return result;
+            }
+        } else if (key == "occupied_threshold") {
+            const int64_t value = parameter.as_int();
+            if (value < 0 || value > 100) {
+                reject("'" + full_name + "' must be within [0, 100].");
+                return result;
+            }
+        } else if (key == "sigma" || key == "u_max") {
+            const auto values = parameter.as_double_array();
+            if (values.size() != 3) {
+                reject("'" + full_name + "' must have exactly 3 elements (x, y, yaw).");
+                return result;
+            }
+            for (const double value : values) {
+                if (!std::isfinite(value) || value <= 0.0) {
+                    reject("'" + full_name + "' elements must be finite and > 0.");
+                    return result;
+                }
+            }
+        }
+    }
+    return result;
+}
+
+void CasadiMppiController::applyTuningParameters(const rclcpp::Node::SharedPtr &node) {
+    // setTuningParams() が無視する構造フィールドは既定値のままで構わない。
+    nm::CasadiMppiParams params;
+    params.lambda = declareOrGet<double>(node, name_ + ".lambda", params.lambda);
+    params.v_max = declareOrGet<double>(node, name_ + ".v_max", params.v_max);
+    params.omega_max = declareOrGet<double>(node, name_ + ".omega_max", params.omega_max);
+    params.target_velocity =
+        declareOrGet<double>(node, name_ + ".target_velocity", params.target_velocity);
+    params.goal_xy_tolerance = declareOrGet<double>(node, name_ + ".goal_xy_tolerance",
+                                                    params.goal_xy_tolerance);
+    params.goal_yaw_tolerance = declareOrGet<double>(node, name_ + ".goal_yaw_tolerance",
+                                                     params.goal_yaw_tolerance);
+    params.occupied_threshold = static_cast<int>(declareOrGet<int64_t>(
+        node, name_ + ".occupied_threshold", params.occupied_threshold));
+    params.unknown_is_obstacle = declareOrGet<bool>(node, name_ + ".unknown_is_obstacle",
+                                                    params.unknown_is_obstacle);
+    const auto sigma = declareOrGet<std::vector<double>>(
+        node, name_ + ".sigma", {params.sigma(0), params.sigma(1), params.sigma(2)});
+    const auto u_max = declareOrGet<std::vector<double>>(
+        node, name_ + ".u_max", {params.u_max(0), params.u_max(1), params.u_max(2)});
+    if (sigma.size() == 3) {
+        params.sigma << sigma[0], sigma[1], sigma[2];
+    }
+    if (u_max.size() == 3) {
+        params.u_max << u_max[0], u_max[1], u_max[2];
+    }
+
+    std::scoped_lock lock(core_mutex_);
+    if (core_) {
+        core_->setTuningParams(params);
+    }
 }
 
 uint32_t CasadiMppiController::computeVelocityCommands(

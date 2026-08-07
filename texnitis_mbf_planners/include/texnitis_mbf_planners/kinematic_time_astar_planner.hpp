@@ -32,7 +32,9 @@
 #include <mbf_simple_core/simple_planner.h>
 
 #include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace texnitis::mbf_planners {
 
@@ -43,12 +45,30 @@ class KinematicTimeAStarPlanner final : public mbf_simple_core::SimplePlanner {
     bool     cancel () override;
 
    private:
+    /// ノードのパラメータから探索パラメータと運動モデルを読み直し、コアを作り直す。
+    /// KinematicTimeAStarPlanner はプラン間に持ち越す内部状態を持たないため、
+    /// makePlan() の外側で作り直しても計画品質に影響しない。
+    void rebuildCore (const rclcpp::Node::SharedPtr &node);
+
+    /// core_ のスナップショットを取得する (ロックは取得中のみ保持)。
+    [[nodiscard]] std::shared_ptr<::texnitis::nav_core::KinematicTimeAStarPlanner> currentCore () const;
+
+    /// `ros2 param set` / `set_parameters` サービスからの要求を検証する
+    /// (この時点ではまだノードへ値は反映されていない)。
+    rcl_interfaces::msg::SetParametersResult validateParameters (const std::vector<rclcpp::Parameter> &parameters) const;
+
     std::string                                                      name_;
     std::string                                                      map_topic_{"/map"};
     std::string                                                      terrain_topic_{"/terrain_grid"};
     std::string                                                      global_frame_{"map"};
     rclcpp::Node::WeakPtr                                            node_;
-    std::unique_ptr<::texnitis::nav_core::KinematicTimeAStarPlanner> core_;
+    /// core_ ポインタの差し替え / 読み出しだけを保護する。計画実行中は保持
+    /// しない (cancel() が別スレッドから割り込めなくなるため)。実行中の計画は
+    /// shared_ptr のコピーが所有権を握るので、差し替えられても安全に完走する。
+    mutable std::mutex                                               core_mutex_;
+    std::shared_ptr<::texnitis::nav_core::KinematicTimeAStarPlanner> core_;
+    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr   parameter_callback_handle_;
+    rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr post_parameter_callback_handle_;
     std::shared_ptr<::texnitis::mbf_common::MapProvider>             map_provider_;
     std::shared_ptr<::texnitis::mbf_common::TerrainMapProvider>      terrain_provider_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr                plan_pub_;
