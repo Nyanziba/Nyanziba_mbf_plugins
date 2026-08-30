@@ -11,4 +11,15 @@
       Differential-drive pure-pursuit controller backed by texnitis_nav_core.
     </description>
   </class>
+  <class type="texnitis::mbf_controllers::DwppController"
+         base_class_type="mbf_simple_core::SimpleController">
+    <description>
+      Dynamic Window Pure Pursuit (Ohnishi &amp; Takahashi, arXiv:2601.15006;
+      Nav2 Lyrical RPP `use_dynamic_window`). Picks (v, w) inside the
+      one-step reachable velocity window closest to w = kappa * v, so
+      velocity/acceleration limits hold by construction and sharp turns
+      slow down automatically. Delegates to texnitis_nav_core::DwppController;
+      always emits vy=0. Much lighter than MPPI.
+    </description>
+  </class>
 </library>

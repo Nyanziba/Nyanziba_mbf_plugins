@@ -55,6 +55,7 @@ endif()
 set(controller_sources
     src/lookahead_controller.cpp
     src/diff_drive_pure_pursuit_controller.cpp
+    src/dwpp_controller.cpp
 )
 if(BUILD_MPPI_CONTROLLER)
     list(APPEND controller_sources
