@@ -63,8 +63,8 @@ def generate_launch_description() -> LaunchDescription:
         default_value="true",
         description="Run the one-shot e2e check and shutdown when it exits.",
     )
-    declare_goal_x = DeclareLaunchArgument("goal_x", default_value="3.0")
-    declare_goal_y = DeclareLaunchArgument("goal_y", default_value="0.5")
+    declare_goal_x = DeclareLaunchArgument("goal_x", default_value="3.5")
+    declare_goal_y = DeclareLaunchArgument("goal_y", default_value="2.5")
     declare_goal_yaw = DeclareLaunchArgument("goal_yaw", default_value="0.0")
     declare_timeout = DeclareLaunchArgument(
         "overall_timeout_s",

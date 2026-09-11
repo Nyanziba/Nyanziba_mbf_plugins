@@ -18,5 +18,5 @@ export DYLD_LIBRARY_PATH="$(pwd)/install_nav_core/lib:${DYLD_LIBRARY_PATH:-}"
 
 ros2 launch texnitis_mbf_sim texnitis_mbf_sim_demo.launch.py \
     e2e_check:=true \
-    goal_x:=2.5 goal_y:=0.5 goal_yaw:=0.0 \
+    goal_x:=2.5 goal_y:=2.5 goal_yaw:=1.0 \
     overall_timeout_s:=180.0

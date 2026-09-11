@@ -41,12 +41,16 @@ move_base_flex:
       base_frame: base_link
       kp_xy: 1.0
       kp_yaw: 1.2
-      max_speed_xy: 0.25
+      max_speed_xy: 0.85
       max_speed_yaw: 0.8
       lookahead_dist: 0.40
       linear_threshold_for_wz: 0.01
       max_wz_when_moving: 0.0
       use_diff_drive: false
-      goal_xy_tolerance: 0.05
+      # A* snaps the path endpoint to a grid-cell center (0.05 m cells), so
+      # the tracked endpoint can sit up to ~0.08 m from the requested goal.
+      # Keep the tolerance above that snap error or the controller stalls
+      # at the path end without ever reporting goal reached.
+      goal_xy_tolerance: 0.10
       goal_yaw_tolerance: 0.10
       goal_stateful: true
